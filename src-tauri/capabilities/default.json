@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The launcher window only calls its own commands, so it needs no plugin or core permissions.",
+  "windows": ["main"],
+  "permissions": []
+}

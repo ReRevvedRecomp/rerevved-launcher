@@ -1,0 +1,115 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+env:
+  RUST_VERSION: 1.99.0
+
+jobs:
+  build:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Tag matches every declared version
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          if (-not $tag.StartsWith('v')) { throw "Tag '$tag' does not start with v" }
+          $expected = $tag.Substring(1)
+          $found = [ordered]@{
+            'package.json'              = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            'src-tauri/Cargo.toml'      = [regex]::Match((Get-Content src-tauri/Cargo.toml -Raw), '(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+            'src-tauri/tauri.conf.json' = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          }
+          $bad = $false
+          foreach ($file in $found.Keys) {
+            if ($found[$file] -ne $expected) {
+              Write-Error "$file has version '$($found[$file])' but the tag is '$tag'"
+              $bad = $true
+            }
+          }
+          if ($bad) { exit 1 }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install the pinned Rust toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+          rustup default $env:RUST_VERSION
+          rustc --version
+
+      - run: npm ci
+
+      - run: npm run check
+
+      - run: npm run build
+
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - run: npx tauri build --no-bundle
+
+      # One file with every notice in licenses/, so a package that ships the
+      # exe can ship its licenses beside it.
+      - name: Join the license notices
+        shell: pwsh
+        run: |
+          $skip = 'README.md', 'THIRD-PARTY-NOTICES.txt', 'about.toml', 'about.hbs'
+          $names = @('README.md', 'THIRD-PARTY-NOTICES.txt') +
+            @(Get-ChildItem licenses -File | Where-Object Name -notin $skip | Sort-Object Name | ForEach-Object Name)
+          $out = [Text.StringBuilder]::new("Licenses of the material in rerevved-launcher.exe $env:GITHUB_REF_NAME`n")
+          foreach ($name in $names) {
+            $text = [IO.File]::ReadAllText("licenses/$name").Replace("`r`n", "`n")
+            if (-not $text.EndsWith("`n")) { $text += "`n" }
+            [void]$out.Append("`n===== $name =====`n`n").Append($text)
+          }
+          [IO.File]::WriteAllText('src-tauri/target/release/rerevved-launcher-licenses.txt', $out.ToString(), [Text.UTF8Encoding]::new($false))
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rerevved-launcher
+          path: |
+            src-tauri/target/release/rerevved-launcher.exe
+            src-tauri/target/release/rerevved-launcher-licenses.txt
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: rerevved-launcher
+          path: release
+
+      - name: Hash the executable
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash release/rerevved-launcher.exe -Algorithm SHA256).Hash.ToLower()
+          Set-Content -NoNewline -Encoding ascii release/rerevved-launcher.exe.sha256 "$hash  rerevved-launcher.exe`n"
+
+      - name: Publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$env:GITHUB_REF_NAME" `
+            release/rerevved-launcher.exe `
+            release/rerevved-launcher.exe.sha256 `
+            release/rerevved-launcher-licenses.txt `
+            --verify-tag `
+            --title "$env:GITHUB_REF_NAME" `
+            --generate-notes

@@ -1,0 +1,336 @@
+:root {
+  color-scheme: dark;
+  /* The ReRevved Tools palette. */
+  --bg: rgb(8, 22, 54);
+  --back-centre: rgb(22, 56, 116);
+  --title-band: rgb(11, 30, 87);
+  --title-line: rgb(36, 72, 154);
+  --tab-top: rgb(30, 75, 176);
+  --tab-foot: rgb(22, 59, 146);
+  --tab-line: rgb(10, 28, 80);
+  --tab-text: rgb(201, 216, 245);
+  --tab-active-border: rgb(134, 182, 255);
+  --prompt-band: rgb(8, 23, 63);
+  --panel: rgb(22, 52, 128);
+  --panel-border: rgb(67, 115, 207);
+  --sunken: rgb(9, 26, 66);
+  /* Page frame and cards let the backdrop grid show through. */
+  --glass-panel: rgba(22, 52, 128, 0.35);
+  --glass-card: rgba(8, 22, 58, 0.5);
+  --panel-2: rgb(14, 42, 108);
+  --raised: rgb(22, 52, 116);
+  --hover: rgb(34, 72, 150);
+  --line: rgb(36, 70, 140);
+  --line-strong: rgb(58, 103, 191);
+  --text: #ffffff;
+  --muted: rgb(195, 212, 242);
+  --faint: rgb(139, 164, 210);
+  --accent: rgb(143, 188, 255);
+  --accent-fill: rgb(31, 95, 196);
+  --accent-soft: rgba(31, 95, 196, 0.55);
+  /* From the game's Options page: selection bar, value text and step arrows. */
+  --select-fill: rgba(0, 95, 169, 0.9);
+  --select-line: rgb(117, 205, 255);
+  --value: rgb(200, 220, 255);
+  --arrow: var(--gold);
+  --frame-outer: rgb(0, 7, 30);
+  --frame-inner: rgba(78, 110, 190, 0.85);
+  --frame-strip: rgba(6, 15, 46, 0.92);
+  --gold: rgb(255, 214, 64);
+  --gold-hi: rgb(255, 224, 140);
+  --gold-text: rgb(26, 36, 64);
+  --danger-bg: rgba(240, 92, 80, 0.14);
+  --danger-line: rgb(255, 150, 140);
+  --danger: rgb(255, 190, 184);
+  --warn-bg: rgba(244, 152, 60, 0.16);
+  --warn-line: rgba(244, 152, 60, 0.6);
+  --warn: rgb(255, 200, 140);
+  --ok: rgb(120, 220, 140);
+  --radius: 2px;
+  font-family: 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  user-select: none;
+}
+
+input,
+code,
+.selectable {
+  user-select: text;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+.page {
+  padding: 20px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.page-head {
+  color: var(--muted);
+}
+
+.card {
+  background: var(--glass-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 18px 20px;
+}
+
+.card > h2 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 4px;
+}
+
+.rule-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--select-line);
+}
+
+.rule-heading::before,
+.rule-heading::after {
+  content: '';
+  height: 1px;
+  background: var(--line-strong);
+}
+
+.rule-heading::before {
+  width: 22px;
+}
+
+.rule-heading::after {
+  flex: 1;
+}
+
+.card > h2 + .hint {
+  margin: 0 0 14px;
+}
+
+.row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hint {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button,
+input:not([type='checkbox']) {
+  font: inherit;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 7px 14px;
+  min-width: 0;
+  transition:
+    border-color 0.12s,
+    background 0.12s,
+    filter 0.12s;
+}
+
+input:not([type='checkbox'])::placeholder {
+  color: var(--faint);
+}
+
+input:not([type='checkbox']):focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+button {
+  cursor: pointer;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--raised);
+}
+
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--hover);
+}
+
+button.primary {
+  background: var(--gold);
+  border-color: transparent;
+  color: var(--gold-text);
+  font-weight: 650;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--gold);
+  filter: brightness(1.08);
+  border-color: transparent;
+}
+
+button.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+}
+
+button.ghost:hover:not(:disabled) {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: transparent;
+}
+
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+button.link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+button:disabled,
+input:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.check {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+.banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  border: 1px solid transparent;
+  font-size: 13px;
+}
+
+.banner.error {
+  background: var(--danger-bg);
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+
+.banner.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: var(--warn-line);
+}
+
+.banner.info {
+  background: var(--accent-soft);
+  color: var(--muted);
+  border-color: var(--line-strong);
+}
+
+code {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  font-size: 12px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+.spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+  flex: none;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: 5px;
+  border: 2px solid var(--bg);
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
