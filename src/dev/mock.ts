@@ -39,6 +39,7 @@ const state = (): LauncherState => ({
   running: s === 'running',
   runningUnknown: false,
   profiles,
+  nativeRenderingAvailable: s !== 'nogame' && s !== 'legacy',
 });
 
 const update = (): UpdateInfo => ({

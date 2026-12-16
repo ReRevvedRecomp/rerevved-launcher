@@ -28,6 +28,7 @@ pub struct State {
     running: bool,
     running_unknown: bool,
     profiles: ProfileList,
+    native_rendering_available: bool,
 }
 
 #[derive(Serialize)]
@@ -47,6 +48,12 @@ pub struct LaunchOptions {
     invite_code: Option<String>,
     game_data_root: Option<String>,
     log_level: Option<String>,
+    renderer: Option<String>,
+    native_diagnostics: bool,
+}
+
+fn native_rendering_available(folder: &GameFolder) -> bool {
+    cfg!(windows) && folder.root().join("native-shaders").join("pack.toml").is_file()
 }
 
 pub(crate) async fn blocking<T: Send + 'static>(
@@ -68,6 +75,7 @@ fn read_state() -> CommandResult<State> {
         running: game == GameState::Running,
         running_unknown: game == GameState::Unknown,
         profiles: profiles::list(&folder).map_err(text)?,
+        native_rendering_available: native_rendering_available(&folder),
     })
 }
 
@@ -153,6 +161,12 @@ fn start_game(app: &tauri::AppHandle, options: LaunchOptions) -> CommandResult<(
     if !folder.game_exe().is_file() {
         return Err("rerevved.exe was not found beside the launcher.".to_string());
     }
+    if options.renderer.as_deref() == Some("native") && !native_rendering_available(&folder) {
+        return Err(
+            "Native Rendering is unavailable because native-shaders/pack.toml was not found."
+                .to_string(),
+        );
+    }
     match process::game_state(&folder) {
         GameState::Running => return Err("ReRevved is already running.".to_string()),
         GameState::Unknown => {
@@ -198,6 +212,8 @@ fn start_game(app: &tauri::AppHandle, options: LaunchOptions) -> CommandResult<(
         copy_from_default,
         game_data_root: root,
         log_level: options.log_level,
+        renderer: options.renderer,
+        native_diagnostics: options.native_diagnostics,
     };
     let args = launch::build_args(&request).map_err(text)?;
     if let Some(Invite::Friends(code)) = &invite {

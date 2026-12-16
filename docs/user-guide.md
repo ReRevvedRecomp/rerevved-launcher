@@ -23,7 +23,15 @@ The launcher has two tabs. **Play** starts the game, and **Settings** holds the
   Default. Its first launch adds `--profile_copy_from_default=true`. Until
   then, **Settings > Game** cannot edit that profile, because a settings file
   would stop the game from copying.
-- **Launch Options** sets a log level for the next launch.
+- The launcher forgets **Launch Options** when it closes. The game keeps
+  these arguments if it relaunches for Discord Join or Host Game. The
+  profile's `rerevved.toml` stays unchanged. Xenos is the default renderer.
+- With the native shader pack installed, **Native Rendering (Experimental)**
+  uses Direct3D 12 through Plume. You may see missing graphics or stutters.
+  For a performance report, enable **Detailed Native Logging** and reproduce
+  the issue. This uses Info when Log Level is Default. Debug and Trace also
+  work. After closing the game, select **Settings > Logs > Export** and
+  review the archive before sharing it.
 
 ## Settings > Game
 

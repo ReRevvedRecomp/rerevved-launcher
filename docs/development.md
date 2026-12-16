@@ -45,6 +45,7 @@ be checked without a game folder. Pick a scenario with `?s=<name>`:
 | `current` | The installed release is the newest |
 | `manifest` | No `rerevved-release.json`, so updates are off |
 | `nogame` | No `rerevved.exe` beside the launcher |
+| `legacy` | Game installed without the native shader pack |
 | `running` | The game is running |
 | `busy` | An update in progress |
 | `repair` | Check Files found a changed file |

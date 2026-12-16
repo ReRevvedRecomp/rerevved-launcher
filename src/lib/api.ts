@@ -17,9 +17,11 @@ export interface LauncherState {
   running: boolean;
   runningUnknown: boolean;
   profiles: ProfileList;
+  nativeRenderingAvailable: boolean;
 }
 
 export type SettingValue = boolean | string;
+export type Renderer = 'xenos' | 'native';
 
 export interface SettingItem {
   key: string;
@@ -47,6 +49,8 @@ export interface LaunchOptions {
   inviteCode: string | null;
   gameDataRoot: string | null;
   logLevel: string | null;
+  renderer: Renderer | null;
+  nativeDiagnostics: boolean;
 }
 
 export interface UpdateInfo {
