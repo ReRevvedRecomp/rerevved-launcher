@@ -93,7 +93,12 @@ pub fn build_args(request: &LaunchRequest) -> Result<Vec<String>> {
     }
     let native = match request.renderer.as_deref() {
         None | Some("xenos") => false,
-        Some("native") => true,
+        Some("native") => {
+            #[cfg(not(windows))]
+            return Err(Error::new("Native Rendering is supported only on Windows."));
+            #[cfg(windows)]
+            true
+        }
         Some(renderer) => return Err(Error::new(format!("\"{renderer}\" is not a renderer."))),
     };
     if native {
@@ -149,6 +154,7 @@ mod tests {
         assert_eq!(build_args(&request()).unwrap(), Vec::<String>::new());
     }
 
+    #[cfg(windows)]
     #[test]
     fn native_renderer_and_diagnostics_are_per_launch_arguments() {
         let args = build_args(&LaunchRequest {
@@ -160,6 +166,7 @@ mod tests {
         assert_eq!(args, ["--renderer=native", "--native_diagnostics=true"]);
     }
 
+    #[cfg(windows)]
     #[test]
     fn native_renderer_is_kept_for_host_and_live_join() {
         let host = build_args(&LaunchRequest {
@@ -177,6 +184,17 @@ mod tests {
         })
         .unwrap();
         assert_eq!(join, ["--renderer=native", "--live_invite=rr1.abc"]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn native_renderer_is_refused_on_flat_unix_releases() {
+        let err = build_args(&LaunchRequest {
+            renderer: Some("native".into()),
+            ..request()
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Native Rendering is supported only on Windows.");
     }
 
     #[test]

@@ -1,5 +1,5 @@
 use crate::error::{Error, Result};
-use std::path::Path;
+use std::path::{Component, Path};
 
 pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -17,9 +17,28 @@ pub(crate) fn is_link(meta: &std::fs::Metadata) -> bool {
 /// The game rejects folders behind a junction or symlink, so the launcher does
 /// not read or write through them either.
 pub fn ensure_plain(root: &Path, target: &Path) -> Result<()> {
+    match std::fs::symlink_metadata(root) {
+        Ok(meta) if is_link(&meta) => {
+            return Err(Error::new(format!(
+                "{} is a junction or symbolic link. ReRevved does not accept that, so the launcher will not read or write through it.",
+                root.display()
+            )))
+        }
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(Error::io(format!("Cannot inspect {}", root.display()), e)),
+    }
     let relative = target.strip_prefix(root).map_err(|_| {
         Error::new(format!("{} is outside the game folder.", target.display()))
     })?;
+    if relative.components().any(|part| {
+        matches!(part, Component::ParentDir | Component::RootDir | Component::Prefix(_))
+    }) {
+        return Err(Error::new(format!(
+            "{} is outside the game folder.",
+            target.display()
+        )));
+    }
     let mut current = root.to_path_buf();
     for part in relative.components() {
         current.push(part);
@@ -60,6 +79,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let other = tempfile::tempdir().unwrap();
         assert!(ensure_plain(dir.path(), other.path()).is_err());
+        assert!(ensure_plain(dir.path(), &dir.path().join("..").join("outside")).is_err());
     }
 
     #[cfg(unix)]
@@ -69,5 +89,16 @@ mod tests {
         std::fs::create_dir(dir.path().join("real")).unwrap();
         std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
         assert!(ensure_plain(dir.path(), &dir.path().join("link").join("x")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_root_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let link = dir.path().join("link");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(ensure_plain(&link, &link.join("userdata")).is_err());
     }
 }

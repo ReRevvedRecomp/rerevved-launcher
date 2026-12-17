@@ -17,6 +17,7 @@ export interface LauncherState {
   running: boolean;
   runningUnknown: boolean;
   profiles: ProfileList;
+  windowsTools: boolean;
   nativeRenderingAvailable: boolean;
 }
 

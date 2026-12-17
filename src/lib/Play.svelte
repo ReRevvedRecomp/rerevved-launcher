@@ -121,7 +121,7 @@
     {#if !launcher.folder.gamePresent}
       <p class="banner error">
         <Icon name="alert" size={16} />
-        rerevved.exe was not found. Place this launcher in the same folder as rerevved.exe.
+        Place this launcher in the same folder as {launcher.windowsTools ? 'rerevved.exe' : 'rerevved'}.
       </p>
     {:else if launcher.running}
       <p class="banner info">
@@ -266,7 +266,7 @@
             {/if}
           </p>
         {/if}
-      {:else}
+      {:else if launcher.windowsTools}
         <p class="hint">
           Native Rendering (Experimental) requires a game build with the native shader pack.
         </p>

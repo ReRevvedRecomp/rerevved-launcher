@@ -36,7 +36,7 @@
     busy = true;
     try {
       const exported = await api.exportLogs();
-      toast(`Saved ${exported.files} ${exported.files === 1 ? 'log' : 'logs'} and opened Explorer.`);
+      toast(`Saved ${exported.files} ${exported.files === 1 ? 'log' : 'logs'} and opened the export folder.`);
     } catch (e) {
       toast(errorText(e), 'error');
     } finally {
@@ -97,14 +97,14 @@
         {#if view && !view.redacted}
           <h3>User Name May Appear</h3>
           <p class="hint">
-            This profile may write your Windows user name into its logs, because
+            This profile may write your user name into its logs because
             log_redact_user_folder is not a plain true or could not be read. Check the files before
             you share them.
           </p>
         {:else}
           <h3>User Name Hidden</h3>
           <p class="hint">
-            Logs normally hide your Windows user name. Older logs written with that setting off may
+            Logs normally hide your user name. Older logs written with that setting off may
             not, so check before sharing.
           </p>
         {/if}

@@ -1,6 +1,6 @@
 use crate::busy::Busy;
 use crate::error::Error;
-use crate::folder::{FolderInfo, GameFolder};
+use crate::folder::{FolderInfo, GameFolder, GAME_EXE};
 use crate::launch::{self, Invite, LaunchRequest};
 use crate::process::{self, GameState};
 use crate::profiles::{self, ProfileList};
@@ -28,6 +28,7 @@ pub struct State {
     running: bool,
     running_unknown: bool,
     profiles: ProfileList,
+    windows_tools: bool,
     native_rendering_available: bool,
 }
 
@@ -75,6 +76,7 @@ fn read_state() -> CommandResult<State> {
         running: game == GameState::Running,
         running_unknown: game == GameState::Unknown,
         profiles: profiles::list(&folder).map_err(text)?,
+        windows_tools: cfg!(windows),
         native_rendering_available: native_rendering_available(&folder),
     })
 }
@@ -158,12 +160,12 @@ fn start_game(app: &tauri::AppHandle, options: LaunchOptions) -> CommandResult<(
         return Err(reason);
     }
     let folder = folder()?;
-    if !folder.game_exe().is_file() {
-        return Err("rerevved.exe was not found beside the launcher.".to_string());
+    if !folder.game_exe_is_plain_file() {
+        return Err(format!("{GAME_EXE} was not found beside the launcher."));
     }
     if options.renderer.as_deref() == Some("native") && !native_rendering_available(&folder) {
         return Err(
-            "Native Rendering is unavailable because native-shaders/pack.toml was not found."
+            "Native Rendering requires the Windows game package with the native shader pack."
                 .to_string(),
         );
     }
@@ -171,7 +173,7 @@ fn start_game(app: &tauri::AppHandle, options: LaunchOptions) -> CommandResult<(
         GameState::Running => return Err("ReRevved is already running.".to_string()),
         GameState::Unknown => {
             return Err(
-                "The launcher cannot tell whether ReRevved is already running. Close other copies of ReRevved, or start rerevved.exe directly."
+                "The launcher cannot tell whether ReRevved is already running. Close other copies of ReRevved, or start the game directly."
                     .to_string(),
             )
         }
