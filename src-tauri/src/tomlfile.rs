@@ -115,4 +115,22 @@ mod tests {
         fs::write(&path, "a = = 1").unwrap();
         assert!(TomlFile::load(&path).is_err());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn store_replaces_a_symlink_without_writing_through_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.toml");
+        let path = dir.path().join("a.toml");
+        fs::write(&real, "keep = 1\n").unwrap();
+        std::os::unix::fs::symlink(&real, &path).unwrap();
+
+        let mut file = TomlFile::load(&path).unwrap();
+        file.doc["keep"] = value(2);
+        file.store(&path).unwrap();
+
+        assert_eq!(fs::read_to_string(&real).unwrap(), "keep = 1\n");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep = 2\n");
+        assert!(!fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
+    }
 }

@@ -31,7 +31,7 @@ let profiles = { names: ['speedrun', 'online'], selected: 'default' };
 
 const state = (): LauncherState => ({
   folder: {
-    path: 'C:\\Games\\ReRevved',
+    path: s === 'unix' ? '/games/ReRevved' : 'C:\\Games\\ReRevved',
     gamePresent: s !== 'nogame',
     version: s === 'nogame' ? null : '1.4.0',
     manifestProblem: s === 'manifest' ? 'rerevved-release.json is missing, so updates and repair are off.' : null,
@@ -39,6 +39,8 @@ const state = (): LauncherState => ({
   running: s === 'running',
   runningUnknown: false,
   profiles,
+  windowsTools: s !== 'unix',
+  nativeRenderingAvailable: s !== 'nogame' && s !== 'legacy' && s !== 'unix',
 });
 
 const update = (): UpdateInfo => ({

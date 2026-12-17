@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, errorText, LOG_LEVELS, type LauncherState } from './api';
+  import { api, errorText, LOG_LEVELS, type LauncherState, type Renderer } from './api';
   import icon from '../assets/icon.png';
   import Dialog from './Dialog.svelte';
   import Icon from './Icon.svelte';
@@ -25,8 +25,12 @@
   let inviteCode = $state('');
   let showOptions = $state(false);
   let logLevel = $state('');
+  let renderer = $state<Renderer>('xenos');
+  let nativeDiagnostics = $state(false);
 
-  const optionsSet = $derived(logLevel !== '');
+  const nativeAvailable = $derived(launcher.nativeRenderingAvailable);
+  const performanceVisible = $derived(['', 'trace', 'debug', 'info'].includes(logLevel));
+  const optionsSet = $derived(logLevel !== '' || renderer === 'native');
   const blocked = $derived(!launcher.folder.gamePresent || launcher.running || busy);
   const profileChoices = $derived([
     { value: 'default', label: 'Default' },
@@ -41,6 +45,11 @@
     if (/^rxr1-/i.test(code)) return 'friends';
     if (code.startsWith('rr1.')) return 'discord';
     return null;
+  });
+
+  $effect(() => {
+    if (!nativeAvailable) renderer = 'xenos';
+    if (renderer !== 'native' || !performanceVisible) nativeDiagnostics = false;
   });
 
   async function run(action: () => Promise<unknown>) {
@@ -60,7 +69,9 @@
         host,
         inviteCode: code,
         gameDataRoot: null,
-        logLevel: logLevel || null,
+        logLevel: logLevel || (nativeDiagnostics ? 'info' : null),
+        renderer: renderer === 'native' ? 'native' : null,
+        nativeDiagnostics: renderer === 'native' && nativeDiagnostics,
       }),
     );
   }
@@ -110,7 +121,7 @@
     {#if !launcher.folder.gamePresent}
       <p class="banner error">
         <Icon name="alert" size={16} />
-        rerevved.exe was not found. Place this launcher in the same folder as rerevved.exe.
+        Place this launcher in the same folder as {launcher.windowsTools ? 'rerevved.exe' : 'rerevved'}.
       </p>
     {:else if launcher.running}
       <p class="banner info">
@@ -232,6 +243,34 @@
           <Stepper label="Log Level" choices={levelChoices} value={logLevel} onchange={(v: string) => (logLevel = v)} />
         </div>
       </div>
+      {#if nativeAvailable}
+        <label class="check">
+          <input
+            type="checkbox"
+            checked={renderer === 'native'}
+            onchange={(event) => (renderer = event.currentTarget.checked ? 'native' : 'xenos')}
+          />
+          Native Rendering (Experimental)
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={nativeDiagnostics} disabled={renderer !== 'native' || !performanceVisible} />
+          Detailed Native Logging
+        </label>
+        {#if renderer === 'native'}
+          <p class="banner warn">
+            Native Rendering uses Direct3D 12 through Plume. You may see missing graphics or stutters.
+            {#if !performanceVisible}
+              Choose Info, Debug or Trace to record performance.
+            {:else}
+              Detailed logging uses Info or more detail. After playing, export logs from Settings &gt; Logs.
+            {/if}
+          </p>
+        {/if}
+      {:else if launcher.windowsTools}
+        <p class="hint">
+          Native Rendering (Experimental) requires a game build with the native shader pack.
+        </p>
+      {/if}
       <div class="row end">
         <button class="primary" onclick={() => (showOptions = false)}>Done</button>
       </div>

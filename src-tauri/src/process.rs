@@ -1,5 +1,6 @@
 use crate::error::{Error, Result};
 use crate::folder::{GameFolder, GAME_EXE};
+use crate::fsguard;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -14,6 +15,7 @@ pub enum GameState {
     Unknown,
 }
 
+#[cfg(windows)]
 fn normalize(path: &Path) -> String {
     let text = path.to_string_lossy().replace('/', "\\");
     let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
@@ -24,6 +26,11 @@ fn normalize(path: &Path) -> String {
         text
     };
     plain.to_lowercase()
+}
+
+#[cfg(not(windows))]
+fn normalize(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
 }
 
 /// `None` when the path cannot be resolved, which callers must not treat as
@@ -130,9 +137,134 @@ fn running_images(exe_name: &str) -> Option<Vec<Option<PathBuf>>> {
     Some(images)
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn running_images(exe_name: &str) -> Option<Vec<Option<PathBuf>>> {
+    let entries = std::fs::read_dir("/proc").ok()?;
+    let mut images = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(_) = name
+            .to_str()
+            .filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            continue;
+        };
+        let proc = entry.path();
+        let image = std::fs::read_link(proc.join("exe")).ok();
+        let comm = std::fs::read_to_string(proc.join("comm")).ok();
+        let by_image = image.as_deref().is_some_and(|path| image_name_is(path, exe_name));
+        let by_name = comm.as_deref().is_some_and(|name| name.trim_end() == exe_name);
+        if by_image || by_name {
+            // A target process whose image cannot be read is deliberately kept
+            // as unknown. Callers must not treat an inspection failure as safe.
+            images.push(image);
+        }
+    }
+    Some(images)
+}
+
+#[cfg(target_os = "macos")]
+fn running_images(exe_name: &str) -> Option<Vec<Option<PathBuf>>> {
+    use std::ffi::OsString;
+    use std::os::raw::c_void;
+    use std::os::unix::ffi::OsStringExt;
+
+    const PROC_ALL_PIDS: u32 = 1;
+    const PATH_BUFFER_SIZE: usize = 4096;
+
+    #[link(name = "proc")]
+    extern "C" {
+        fn proc_listpids(
+            kind: u32,
+            type_info: u32,
+            buffer: *mut c_void,
+            buffersize: i32,
+        ) -> i32;
+        fn proc_pidpath(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
+        fn proc_name(pid: i32, buffer: *mut c_void, buffersize: u32) -> i32;
+    }
+
+    let mut bytes = 4096usize;
+    let pids = loop {
+        let mut pids = vec![0i32; bytes / std::mem::size_of::<i32>()];
+        // SAFETY: libproc writes at most the requested byte count.
+        let written = unsafe {
+            proc_listpids(
+                PROC_ALL_PIDS,
+                0,
+                pids.as_mut_ptr().cast(),
+                i32::try_from(bytes).ok()?,
+            )
+        };
+        if written <= 0 {
+            return None;
+        }
+        if (written as usize) < bytes {
+            pids.truncate(written as usize / std::mem::size_of::<i32>());
+            break pids;
+        }
+        bytes = bytes.checked_mul(2)?;
+    };
+
+    let mut images = Vec::new();
+    for pid in pids.into_iter().filter(|pid| *pid > 0) {
+        let mut buffer = [0u8; PATH_BUFFER_SIZE];
+        // SAFETY: libproc writes a NUL-terminated path into this buffer.
+        let length = unsafe {
+            proc_pidpath(
+                pid,
+                buffer.as_mut_ptr().cast(),
+                u32::try_from(buffer.len()).ok()?,
+            )
+        };
+        if length <= 0 {
+            let mut name_buffer = [0u8; 256];
+            // SAFETY: libproc writes a NUL-terminated process name here.
+            let name_length = unsafe {
+                proc_name(
+                    pid,
+                    name_buffer.as_mut_ptr().cast(),
+                    u32::try_from(name_buffer.len()).ok()?,
+                )
+            };
+            if name_length <= 0 {
+                continue;
+            }
+            let name_length = usize::try_from(name_length)
+                .ok()?
+                .min(name_buffer.len());
+            let name_length = name_buffer[..name_length]
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(name_length);
+            if name_buffer[..name_length].eq(exe_name.as_bytes()) {
+                images.push(None);
+            }
+            continue;
+        }
+        let length = usize::try_from(length)
+            .ok()?
+            .min(buffer.len());
+        let length = buffer[..length]
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(length);
+        let image = PathBuf::from(OsString::from_vec(buffer[..length].to_vec()));
+        if image_name_is(&image, exe_name) {
+            images.push(Some(image));
+        }
+    }
+    Some(images)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn running_images(_exe_name: &str) -> Option<Vec<Option<PathBuf>>> {
-    Some(Vec::new())
+    None
+}
+
+#[cfg(unix)]
+fn image_name_is(path: &Path, exe_name: &str) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name == exe_name)
 }
 
 fn game_command(folder: &GameFolder, args: &[String]) -> Command {
@@ -158,6 +290,7 @@ fn game_command(folder: &GameFolder, args: &[String]) -> Command {
 
 /// Its own process group with no console lets the game outlive the launcher.
 pub fn spawn_game(folder: &GameFolder, args: &[String]) -> Result<()> {
+    fsguard::ensure_plain(folder.root(), &folder.game_exe())?;
     game_command(folder, args)
         .spawn()
         .map(drop)
@@ -169,6 +302,7 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
 
+    #[cfg(windows)]
     #[test]
     fn normalize_reduces_verbatim_forms_to_ordinary_ones() {
         let cases = [
@@ -183,12 +317,26 @@ mod tests {
         }
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn normalize_preserves_case_and_separators_on_unix() {
+        assert_eq!(normalize(Path::new("/Games/ReRevved/rerevved")), "/Games/ReRevved/rerevved");
+    }
+
     fn game_dir(dir: &Path, name: &str) -> PathBuf {
         let folder = dir.join(name);
         std::fs::create_dir_all(&folder).unwrap();
-        let exe = folder.join("rerevved.exe");
+        let exe = folder.join(GAME_EXE);
         std::fs::write(&exe, "").unwrap();
         exe
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn process_scan_finds_this_executable() {
+        let exe = std::env::current_exe().unwrap();
+        let name = exe.file_name().unwrap().to_str().unwrap();
+        assert_eq!(program_state(name, &exe), GameState::Running);
     }
 
     #[test]
@@ -196,7 +344,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let here = game_dir(dir.path(), "a");
         let elsewhere = game_dir(dir.path(), "b");
-        let gone = dir.path().join("c").join("rerevved.exe");
+        let gone = dir.path().join("c").join(GAME_EXE);
         let upper = PathBuf::from(here.to_string_lossy().to_uppercase());
 
         assert_eq!(decide(&[], &here), GameState::Stopped);
@@ -240,6 +388,6 @@ mod tests {
     fn spawning_a_missing_exe_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let err = spawn_game(&GameFolder::new(dir.path()), &[]).unwrap_err();
-        assert!(err.to_string().contains("rerevved.exe"));
+        assert!(err.to_string().contains(GAME_EXE));
     }
 }

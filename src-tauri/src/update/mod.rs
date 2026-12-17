@@ -25,7 +25,12 @@ use std::path::Path;
 use std::sync::Mutex;
 use swap::{Entry, Fuse, Layout, Plan};
 
+#[cfg(windows)]
 pub const LAUNCHER_EXE: &str = "rerevved-launcher.exe";
+#[cfg(unix)]
+pub const LAUNCHER_EXE: &str = "rerevved-launcher";
+#[cfg(not(any(windows, unix)))]
+pub const LAUNCHER_EXE: &str = "rerevved-launcher";
 
 static RECOVERY_FAILED: Mutex<Option<String>> = Mutex::new(None);
 
@@ -187,7 +192,69 @@ fn by_lowercase(files: &[FileEntry]) -> HashMap<String, &FileEntry> {
 }
 
 fn is_self(path: &str) -> bool {
-    path.eq_ignore_ascii_case(LAUNCHER_EXE)
+    path == LAUNCHER_EXE
+}
+
+#[cfg(unix)]
+fn needs_execute_bit(path: &str) -> bool {
+    matches!(path, "rerevved" | LAUNCHER_EXE)
+}
+
+#[cfg(not(unix))]
+fn needs_execute_bit(_path: &str) -> bool {
+    false
+}
+
+fn has_execute_bit(path: &Path) -> Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        return fs::symlink_metadata(path)
+            .map(|meta| meta.permissions().mode() & 0o100 != 0)
+            .map_err(|e| Error::io(format!("Cannot inspect {}", path.display()), e));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(true)
+    }
+}
+
+fn restore_owner_execute(path: &Path, rel: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        if needs_execute_bit(rel) {
+            use std::os::unix::fs::PermissionsExt;
+            let meta = fs::symlink_metadata(path)
+                .map_err(|e| Error::io(format!("Cannot inspect {}", path.display()), e))?;
+            if !meta.is_file() {
+                return Err(Error::new(format!("{} is not a plain file.", path.display())));
+            }
+            let mode = meta.permissions().mode();
+            if mode & 0o100 == 0 {
+                fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o100)).map_err(|e| {
+                    Error::io(format!("Cannot make {} executable", path.display()), e)
+                })?;
+            }
+        }
+    }
+    let _ = (path, rel);
+    Ok(())
+}
+
+fn reject_case_only_transition(old: &Manifest, new: &Manifest, operation: &str) -> Result<()> {
+    let old_files = by_lowercase(&old.files);
+    for file in &new.files {
+        if let Some(previous) = old_files.get(&file.path.to_lowercase()) {
+            if previous.path != file.path {
+                return Err(Error::new(format!(
+                    "Cannot {operation} files \"{}\" and \"{}\" that differ only by case.",
+                    previous.path, file.path
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn write_synced(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -436,6 +503,7 @@ impl Updater<'_> {
         if !manifest::is_newer_stable(&release.manifest.version, &installed.version) {
             return Err(Error::new("ReRevved is already up to date."));
         }
+        reject_case_only_transition(&installed, &release.manifest, "update")?;
         let old_name = installed.version.to_string();
         let backup_rel = format!(".update/previous/{old_name}");
         // The revert point is a new folder. A leftover of the same name cannot
@@ -530,7 +598,10 @@ impl Updater<'_> {
             let mut backup = false;
             if present {
                 let disk = disk_entry(&file.path, &target)?;
-                if unchanged && same(&disk, file) {
+                if unchanged
+                    && same(&disk, file)
+                    && (!needs_execute_bit(&file.path) || has_execute_bit(&target)?)
+                {
                     continue;
                 }
                 backup = true;
@@ -593,6 +664,7 @@ impl Updater<'_> {
         let previous = self
             .previous(&current.version)
             .ok_or_else(|| Error::new("There is no earlier version to go back to."))?;
+        reject_case_only_transition(&previous.manifest, &current, "revert")?;
         let source_rel = format!(".update/previous/{}", previous.version);
         let source = layout.abs(&source_rel);
         let damaged = |path: &str| {
@@ -614,6 +686,7 @@ impl Updater<'_> {
             if !is_file(&saved)? || !matches_hash(&saved, file)? {
                 return Err(damaged(&file.path));
             }
+            restore_owner_execute(&saved, &file.path)?;
         }
         let manifest_saved = source.join(RELEASE_MANIFEST);
         layout.plain(&manifest_saved)?;
@@ -706,7 +779,11 @@ impl Updater<'_> {
                     report.missing.push(file.path.clone())
                 }
                 Err(e) => return Err(Error::io(format!("Cannot inspect {}", target.display()), e)),
-                Ok(meta) if !meta.is_file() || meta.len() != file.size => {
+                Ok(meta)
+                    if !meta.is_file()
+                        || meta.len() != file.size
+                        || (needs_execute_bit(&file.path) && !has_execute_bit(&target)?) =>
+                {
                     report.changed.push(file.path.clone())
                 }
                 Ok(_) => {

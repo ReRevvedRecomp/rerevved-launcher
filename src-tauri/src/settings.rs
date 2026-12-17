@@ -833,6 +833,33 @@ fullscreen = false
         assert!(config_path(&folder, "default").is_ok());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_anywhere_on_the_path_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let game = dir.path().join("game");
+        fs::create_dir_all(real.join("profiles").join("alpha")).unwrap();
+        fs::create_dir(&game).unwrap();
+        std::os::unix::fs::symlink(&real, game.join("userdata")).unwrap();
+        let folder = GameFolder::new(&game);
+        assert!(config_path(&folder, "default").is_err());
+        assert!(config_path(&folder, "alpha").is_err());
+        assert!(profiles::list(&folder).is_err());
+        assert!(profiles::create(&folder, "beta", true).is_err());
+
+        let game = dir.path().join("game2");
+        fs::create_dir_all(game.join("userdata")).unwrap();
+        std::os::unix::fs::symlink(
+            real.join("profiles"),
+            game.join("userdata").join("profiles"),
+        )
+        .unwrap();
+        let folder = GameFolder::new(&game);
+        assert!(config_path(&folder, "alpha").is_err());
+        assert!(profiles::list(&folder).is_err());
+    }
+
     #[test]
     fn friends_code_round_trip_keeps_comments_and_other_keys() {
         let body = "# mine\nfullscreen = true\nsystem_link_invite = \"RXR1-old\" # old code\nsystem_link_lan_enabled = false\nsystem_link_server_address = \"\"\n\n[log.levels]\nkrnl = \"debug\"\n";

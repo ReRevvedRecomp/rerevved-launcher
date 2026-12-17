@@ -1,10 +1,14 @@
 use crate::busy::Busy;
 use crate::commands::{blocking, folder, text, CommandResult};
 use crate::folder::GameFolder;
+#[cfg(windows)]
 use crate::hostscript::{self, Script};
 use crate::logs::{self, Exported, LastRun};
+#[cfg(windows)]
 use crate::probe::{self, NetworkCheck, REXGLUE_EXE};
-use crate::process::{self, GameState};
+use crate::process;
+#[cfg(windows)]
+use crate::process::GameState;
 use crate::profiles;
 use crate::settings;
 use crate::tomlfile::TomlFile;
@@ -24,6 +28,7 @@ fn selected_profile(folder: &GameFolder) -> CommandResult<String> {
 /// The probe and scripts use the game's online port, and the probe removes its
 /// router mapping when it ends. Neither may start while this folder's game or
 /// rexglue.exe might be running.
+#[cfg(windows)]
 fn require_idle(folder: &GameFolder, doing: &str) -> CommandResult<()> {
     let rexglue = folder.root().join(REXGLUE_EXE);
     // Judged by running processes alone: a rexglue.exe whose image cannot be
@@ -47,11 +52,13 @@ fn config_doc(folder: &GameFolder, profile: &str) -> CommandResult<Option<toml_e
 }
 
 /// An unreadable settings file means the default port, as for the game.
+#[cfg(windows)]
 fn configured_port(folder: &GameFolder, profile: &str) -> CommandResult<u16> {
     Ok(config_doc(folder, profile)?
         .map_or(probe::DEFAULT_PORT, |doc| probe::port_from_config(&doc)))
 }
 
+#[cfg(windows)]
 #[tauri::command]
 pub async fn check_network() -> CommandResult<NetworkCheck> {
     blocking(|| {
@@ -64,6 +71,7 @@ pub async fn check_network() -> CommandResult<NetworkCheck> {
     .await
 }
 
+#[cfg(windows)]
 #[tauri::command]
 pub async fn host_with_script(app: tauri::AppHandle, manual: bool) -> CommandResult<()> {
     blocking(move || {

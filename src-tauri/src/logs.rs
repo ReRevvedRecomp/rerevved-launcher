@@ -1,7 +1,6 @@
 use crate::error::{Error, Result};
 use crate::folder::GameFolder;
 use crate::fsguard;
-use crate::hostscript::windows_program;
 use crate::process::GameState;
 use crate::settings;
 use serde::Serialize;
@@ -218,13 +217,25 @@ fn export_at(folder: &GameFolder, profile: &str, stamp: &str) -> Result<(Exporte
 pub fn export(folder: &GameFolder, profile: &str) -> Result<Exported> {
     let (exported, target) = export_at(folder, profile, &local_stamp())?;
     reveal(&target)
-        .map_err(|e| Error::new(format!("The logs are in {}. Explorer did not open: {e}", exported.path)))?;
+        .map_err(|e| Error::new(format!("The logs are in {}. Cannot open the export folder: {e}", exported.path)))?;
     Ok(exported)
 }
 
+#[cfg(windows)]
 pub fn reveal_command(path: &Path) -> Command {
+    use crate::hostscript::windows_program;
     let mut command = Command::new(windows_program("explorer.exe"));
     command.arg("/select,").arg(path);
+    command
+}
+
+#[cfg(unix)]
+pub fn reveal_command(path: &Path) -> Command {
+    #[cfg(target_os = "macos")]
+    let mut command = Command::new("/usr/bin/open");
+    #[cfg(not(target_os = "macos"))]
+    let mut command = Command::new("/usr/bin/xdg-open");
+    command.arg(path.parent().unwrap_or(path));
     command
 }
 
@@ -601,12 +612,26 @@ mod tests {
         assert!(bytes.iter().enumerate().all(|(i, b)| i == 8 || b.is_ascii_digit()));
     }
 
+    #[cfg(windows)]
     #[test]
     fn reveal_selects_the_file_in_explorer() {
         let command = reveal_command(Path::new(r"C:\game\log-export\a.zip"));
         let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args, ["/select,", r"C:\game\log-export\a.zip"]);
         assert!(Path::new(command.get_program()).ends_with("explorer.exe"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reveal_opens_only_the_export_folder() {
+        let path = Path::new("/game/log-export/a.zip");
+        let command = reveal_command(path);
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, ["/game/log-export"]);
+        #[cfg(target_os = "macos")]
+        assert_eq!(command.get_program(), Path::new("/usr/bin/open"));
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(command.get_program(), Path::new("/usr/bin/xdg-open"));
     }
 
     fn phase_of(body: &str) -> Option<String> {

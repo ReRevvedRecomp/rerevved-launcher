@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-Windows launcher and updater for ReRevved.
+Launcher and updater for ReRevved on Windows, Linux and macOS.
 </p>
 
 <p align="center">
@@ -14,14 +14,22 @@ Windows launcher and updater for ReRevved.
 
 ## Install
 
-[Download `rerevved-launcher.exe`](https://github.com/ReRevvedRecomp/rerevved-launcher/releases)
-and put it beside `rerevved.exe`.
+Use the launcher in your extracted game folder. For a separate
+[download](https://github.com/ReRevvedRecomp/rerevved-launcher/releases),
+choose the file for your system.
 
-## System requirements
+| System | Download | Game executable |
+|---|---|---|
+| Windows x64 with WebView2 | `rerevved-launcher.exe` | `rerevved.exe` |
+| Linux x64 with GTK 3, WebKitGTK 4.1, xdg-utils and a D-Bus session | `rerevved-launcher-linux-x64` | `rerevved` |
+| macOS on Apple Silicon | `rerevved-launcher-macos-arm64` | `rerevved` |
 
-- **Windows x64** with the WebView2 Runtime, which Windows 11 includes.
-- **ReRevved:** a game folder with `rerevved.exe`. Updates need the
-  `rerevved-release.json` that release zips include.
+Place the file beside the game executable. On Linux and macOS, rename a
+separate download to `rerevved-launcher`, then run `chmod +x rerevved-launcher`
+and `./rerevved-launcher` from that folder. The macOS binary has an ad hoc
+signature and is not notarized.
+
+Updates need the `rerevved-release.json` in the game archive.
 
 ## Features
 
@@ -33,7 +41,7 @@ and put it beside `rerevved.exe`.
   game.
 - **Updates:** update to the newest release, revert to the previous one, and
   repair changed files.
-- **Online:** check whether your router opens the online port, and start the
+- **Online** (Windows only): check whether your router opens the online port, and start the
   host scripts when it does not.
 - **Logs:** see how the last run ended and zip your newest logs for a bug report.
 

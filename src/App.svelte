@@ -27,6 +27,7 @@
   let section = $state<Section>('game');
   const showUpdates = $derived(tab === 'settings' && section === 'updates');
   let launcher = $state<LauncherState | null>(null);
+  const visibleSections = $derived(sections.filter((s) => s.id !== 'online' || launcher?.windowsTools));
   let loadError = $state('');
   let available = $state<string | null>(null);
 
@@ -82,7 +83,7 @@
     <div class="frame">
       {#if tab === 'settings'}
         <nav class="strip sections">
-          {#each sections as s (s.id)}
+          {#each visibleSections as s (s.id)}
             <button
               class="section"
               aria-current={section === s.id ? 'page' : undefined}

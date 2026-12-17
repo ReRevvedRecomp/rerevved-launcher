@@ -6,10 +6,17 @@ use super::stage::sha256_bytes;
 use crate::error::{Error, Result};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Cursor, Write};
+use std::io::Cursor;
+#[cfg(windows)]
+use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+#[cfg(unix)]
+use flate2::write::GzEncoder;
+#[cfg(unix)]
+use flate2::Compression;
 
 pub type Files = Vec<(String, Vec<u8>)>;
 
@@ -30,7 +37,8 @@ fn list(files: &Files) -> Vec<serde_json::Value> {
         .collect()
 }
 
-pub fn zip_of(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+#[cfg(windows)]
+pub fn archive_of(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored);
@@ -41,24 +49,74 @@ pub fn zip_of(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     writer.finish().unwrap().into_inner()
 }
 
+#[cfg(unix)]
+pub fn archive_of(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let encoder = GzEncoder::new(Vec::new(), Compression::default());
+    let mut writer = tar::Builder::new(encoder);
+    for (name, data) in entries {
+        append_tar_entry(&mut writer, name, data);
+    }
+    writer.into_inner().unwrap().finish().unwrap()
+}
+
+#[cfg(unix)]
+fn append_tar_entry(writer: &mut tar::Builder<GzEncoder<Vec<u8>>>, name: &str, data: &[u8]) {
+    let mut header = tar::Header::new_gnu();
+    if header.set_path(name).is_err() {
+        header.set_path("x").unwrap();
+        let bytes = name.as_bytes();
+        assert!(bytes.len() <= 100, "test entry is too long");
+        header.as_old_mut().name.fill(0);
+        header.as_old_mut().name[..bytes.len()].copy_from_slice(bytes);
+    }
+    header.set_size(data.len() as u64);
+    let mode = if name.ends_with("/rerevved") || name.ends_with("/rerevved-launcher") {
+        0o755
+    } else {
+        0o644
+    };
+    header.set_mode(mode);
+    header.set_cksum();
+    writer.append(&header, Cursor::new(data)).unwrap();
+}
+
+#[cfg(windows)]
+pub fn symlink_archive() -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    writer.add_symlink("r/link", "/etc/passwd", options).unwrap();
+    writer.finish().unwrap().into_inner()
+}
+
+#[cfg(unix)]
+pub fn symlink_archive() -> Vec<u8> {
+    let encoder = GzEncoder::new(Vec::new(), Compression::default());
+    let mut writer = tar::Builder::new(encoder);
+    let mut header = tar::Header::new_gnu();
+    header.set_entry_type(tar::EntryType::Symlink);
+    header.set_size(0);
+    writer.append_link(&mut header, "r/link", "/etc/passwd").unwrap();
+    writer.into_inner().unwrap().finish().unwrap()
+}
+
 pub fn release(version: &str, files: &[(&str, &str)]) -> Fake {
     build(version, files, |_, _| {})
 }
 
 /// Like `release`, but `tweak` may change the archive entries (name, bytes
-/// under the root folder) and the root name before the zip is written.
+/// under the root folder) and the root name before the archive is written.
 pub fn build(
     version: &str,
     files: &[(&str, &str)],
     tweak: impl FnOnce(&str, &mut Vec<(String, Vec<u8>)>),
 ) -> Fake {
-    let root = format!("rerevved-v{version}-windows-x64");
+    let root = format!("rerevved-v{version}-{}", manifest::PLATFORM);
     let files: Files = files
         .iter()
         .map(|(p, c)| (p.to_string(), c.as_bytes().to_vec()))
         .collect();
     let inner = serde_json::to_vec_pretty(&json!({
-        "schema": 1, "version": version, "platform": "windows-x64", "files": list(&files)
+        "schema": 1, "version": version, "platform": manifest::PLATFORM, "files": list(&files)
     }))
     .unwrap();
     let mut entries: Vec<(String, Vec<u8>)> = files
@@ -67,11 +125,16 @@ pub fn build(
         .collect();
     entries.push((format!("{root}/rerevved-release.json"), inner.clone()));
     tweak(&root, &mut entries);
-    let zip = zip_of(&entries);
+    let zip = archive_of(&entries);
+    let archive_name = if cfg!(windows) {
+        format!("{root}.zip")
+    } else {
+        format!("{root}.tar.gz")
+    };
     let asset = serde_json::to_string(&json!({
-        "schema": 1, "version": version, "platform": "windows-x64",
+        "schema": 1, "version": version, "platform": manifest::PLATFORM,
         "files": list(&files),
-        "archive": {"name": format!("{root}.zip"), "size": zip.len(), "sha256": sha256_bytes(&zip)},
+        "archive": {"name": archive_name, "size": zip.len(), "sha256": sha256_bytes(&zip)},
         "root": root,
         "notes_url": format!("https://github.com/ReRevvedRecomp/rerevved/releases/tag/v{version}"),
         "notes": format!("- Changes in {version}"),
@@ -87,8 +150,11 @@ pub fn build(
 }
 
 pub fn archive_url(version: &str) -> String {
+    let suffix = if cfg!(windows) { "zip" } else { "tar.gz" };
     format!(
-        "https://github.com/ReRevvedRecomp/rerevved/releases/download/v{version}/rerevved-v{version}-windows-x64.zip"
+        "https://github.com/ReRevvedRecomp/rerevved/releases/download/v{version}/rerevved-v{version}-{}.{}",
+        manifest::PLATFORM,
+        suffix
     )
 }
 
@@ -178,7 +244,12 @@ pub fn install(dir: &Path, fake: &Fake) {
     for (path, bytes) in &fake.files {
         let target = dir.join(path);
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::write(target, bytes).unwrap();
+        std::fs::write(&target, bytes).unwrap();
+        #[cfg(unix)]
+        if path == "rerevved" || path == "rerevved-launcher" {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
     std::fs::write(dir.join("rerevved-release.json"), &fake.inner).unwrap();
 }

@@ -23,6 +23,8 @@ pub struct LaunchRequest {
     pub copy_from_default: bool,
     pub game_data_root: Option<String>,
     pub log_level: Option<String>,
+    pub renderer: Option<String>,
+    pub native_diagnostics: bool,
 }
 
 pub fn classify_invite(raw: &str) -> Result<Invite> {
@@ -89,6 +91,22 @@ pub fn build_args(request: &LaunchRequest) -> Result<Vec<String>> {
         }
         args.push(format!("--log_level={level}"));
     }
+    let native = match request.renderer.as_deref() {
+        None | Some("xenos") => false,
+        Some("native") => {
+            #[cfg(not(windows))]
+            return Err(Error::new("Native Rendering is supported only on Windows."));
+            #[cfg(windows)]
+            true
+        }
+        Some(renderer) => return Err(Error::new(format!("\"{renderer}\" is not a renderer."))),
+    };
+    if native {
+        args.push("--renderer=native".to_string());
+        if request.native_diagnostics {
+            args.push("--native_diagnostics=true".to_string());
+        }
+    }
     if request.host {
         args.push("--online_host=true".to_string());
         args.push("--live_sessions=true".to_string());
@@ -134,6 +152,70 @@ mod tests {
     #[test]
     fn plain_launch_has_no_arguments() {
         assert_eq!(build_args(&request()).unwrap(), Vec::<String>::new());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_renderer_and_diagnostics_are_per_launch_arguments() {
+        let args = build_args(&LaunchRequest {
+            renderer: Some("native".into()),
+            native_diagnostics: true,
+            ..request()
+        })
+        .unwrap();
+        assert_eq!(args, ["--renderer=native", "--native_diagnostics=true"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn native_renderer_is_kept_for_host_and_live_join() {
+        let host = build_args(&LaunchRequest {
+            renderer: Some("native".into()),
+            host: true,
+            ..request()
+        })
+        .unwrap();
+        assert_eq!(host, ["--renderer=native", "--online_host=true", "--live_sessions=true"]);
+
+        let join = build_args(&LaunchRequest {
+            renderer: Some("native".into()),
+            invite: live("rr1.abc"),
+            ..request()
+        })
+        .unwrap();
+        assert_eq!(join, ["--renderer=native", "--live_invite=rr1.abc"]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn native_renderer_is_refused_on_flat_unix_releases() {
+        let err = build_args(&LaunchRequest {
+            renderer: Some("native".into()),
+            ..request()
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "Native Rendering is supported only on Windows.");
+    }
+
+    #[test]
+    fn xenos_default_omits_renderer_and_diagnostics() {
+        let args = build_args(&LaunchRequest {
+            renderer: Some("xenos".into()),
+            native_diagnostics: true,
+            ..request()
+        })
+        .unwrap();
+        assert!(args.is_empty(), "{args:?}");
+    }
+
+    #[test]
+    fn unknown_renderer_is_refused() {
+        let err = build_args(&LaunchRequest {
+            renderer: Some("vulkan".into()),
+            ..request()
+        })
+        .unwrap_err();
+        assert_eq!(err.to_string(), "\"vulkan\" is not a renderer.");
     }
 
     #[test]
@@ -233,6 +315,8 @@ mod tests {
             copy_from_default: true,
             game_data_root: Some("D:\\Games\\CivRev".into()),
             log_level: Some("warn".into()),
+            renderer: None,
+            native_diagnostics: false,
         };
         let live_join = LaunchRequest {
             host: false,

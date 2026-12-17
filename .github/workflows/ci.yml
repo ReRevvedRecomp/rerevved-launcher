@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -13,11 +14,30 @@ env:
 
 jobs:
   build:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: rerevved-launcher.exe
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            asset: rerevved-launcher-linux-x64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            asset: rerevved-launcher-macos-arm64
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Install WebKitGTK and D-Bus development files
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev
 
       - uses: actions/setup-node@v4
         with:
@@ -30,6 +50,9 @@ jobs:
           rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
           rustup default $env:RUST_VERSION
           rustc --version
+          if ((rustc -vV) -notcontains 'host: ${{ matrix.target }}') {
+            throw 'The runner toolchain does not match the release architecture.'
+          }
 
       - run: npm ci
 
@@ -41,8 +64,38 @@ jobs:
 
       - run: npx tauri build --no-bundle
 
+      - name: Sign and check the Apple Silicon binary
+        if: runner.os == 'macOS'
+        run: |
+          binary=src-tauri/target/release/rerevved-launcher
+          lipo "$binary" -verify_arch arm64
+          codesign --force --sign - "$binary"
+          codesign --verify --strict "$binary"
+
+      - name: Stage the platform binary
+        shell: pwsh
+        run: |
+          $name = if ($IsWindows) { 'rerevved-launcher.exe' } else { 'rerevved-launcher' }
+          New-Item -ItemType Directory -Path artifacts
+          Copy-Item "src-tauri/target/release/$name" 'artifacts/${{ matrix.asset }}'
+
+      - name: Join the license notices
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $skip = 'README.md', 'THIRD-PARTY-NOTICES.txt', 'about.toml', 'about.hbs'
+          $names = @('README.md', 'THIRD-PARTY-NOTICES.txt') +
+            @(Get-ChildItem licenses -File | Where-Object Name -notin $skip | Sort-Object Name | ForEach-Object Name)
+          $out = [Text.StringBuilder]::new("Licenses of the material in ReRevved Launcher`n")
+          foreach ($name in $names) {
+            $text = [IO.File]::ReadAllText("licenses/$name").Replace("`r`n", "`n")
+            if (-not $text.EndsWith("`n")) { $text += "`n" }
+            [void]$out.Append("`n===== $name =====`n`n").Append($text)
+          }
+          [IO.File]::WriteAllText('artifacts/rerevved-launcher-licenses.txt', $out.ToString(), [Text.UTF8Encoding]::new($false))
+
       - uses: actions/upload-artifact@v4
         with:
-          name: rerevved-launcher
-          path: src-tauri/target/release/rerevved-launcher.exe
+          name: ${{ matrix.asset }}
+          path: artifacts/
           if-no-files-found: error

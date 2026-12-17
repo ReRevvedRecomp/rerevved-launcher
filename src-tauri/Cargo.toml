@@ -1,6 +1,6 @@
 [package]
 name = "rerevved-launcher"
-version = "0.1.0"
+version = "0.2.0"
 description = "Companion launcher for ReRevved"
 license = "GPL-3.0-only"
 edition = "2021"
@@ -20,6 +20,11 @@ ureq = "3"
 sha2 = "0.11"
 semver = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(unix)'.dependencies]
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
+libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39.1"
