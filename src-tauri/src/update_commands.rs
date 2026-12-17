@@ -1,5 +1,6 @@
 use crate::busy::Busy;
 use crate::error::Error;
+use crate::fsguard;
 use crate::folder::GameFolder;
 use crate::process;
 use crate::update::{self, http::Ureq, manifest, Info, Outcome, Report, Updater};
@@ -199,8 +200,22 @@ fn open_url(url: &str) -> crate::error::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn open_url(_url: &str) -> crate::error::Result<()> {
-    Err(Error::new("Opening links is only supported on Windows."))
+fn open_url(url: &str) -> crate::error::Result<()> {
+    #[cfg(target_os = "macos")]
+    const OPEN: &str = "/usr/bin/open";
+    #[cfg(target_os = "linux")]
+    const OPEN: &str = "/usr/bin/xdg-open";
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = url;
+        return Err(Error::new("Opening links is not supported on this platform."));
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    std::process::Command::new(OPEN)
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| Error::io("Cannot open the release notes", e))
 }
 
 /// The new process waits for this one to exit, or the instance check would
@@ -210,7 +225,8 @@ pub fn restart_launcher(app: tauri::AppHandle) -> CommandResult<()> {
     let _busy = Busy::acquire().map_err(text)?;
     let folder = GameFolder::from_current_exe().map_err(text)?;
     let exe = folder.root().join(update::LAUNCHER_EXE);
-    if !exe.is_file() {
+    fsguard::ensure_plain(folder.root(), &exe).map_err(text)?;
+    if !matches!(std::fs::symlink_metadata(&exe), Ok(meta) if meta.is_file()) {
         return Err(format!("{} was not found in the game folder.", update::LAUNCHER_EXE));
     }
     let mut command = std::process::Command::new(exe);
@@ -264,9 +280,41 @@ fn wait_for_exit(pid: u32) -> bool {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), unix))]
+fn wait_for_exit(pid: u32) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    loop {
+        if !process_exists(pid) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+#[cfg(unix)]
+fn process_exists(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: kill with signal zero only probes the process and changes no
+    // process state.
+    let result = unsafe { libc::kill(pid, 0) };
+    if result == 0 {
+        true
+    } else {
+        std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+}
+
+#[cfg(all(not(windows), not(unix)))]
 fn wait_for_exit(_pid: u32) -> bool {
-    true
+    false
 }
 
 #[cfg(windows)]

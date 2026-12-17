@@ -5,9 +5,43 @@ use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub const PLATFORM: &str = "windows-x64";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub const PLATFORM: &str = "linux-x64";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const PLATFORM: &str = "macos-arm64";
+#[cfg(not(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+)))]
+pub const PLATFORM: &str = "unsupported";
+
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub const ASSET_NAME: &str = "rerevved-release-windows-x64.json";
+#[cfg(all(windows, target_arch = "x86_64"))]
 pub const LATEST_ASSET_URL: &str = "https://github.com/ReRevvedRecomp/rerevved/releases/latest/download/rerevved-release-windows-x64.json";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub const ASSET_NAME: &str = "rerevved-release-linux-x64.json";
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub const LATEST_ASSET_URL: &str = "https://github.com/ReRevvedRecomp/rerevved/releases/latest/download/rerevved-release-linux-x64.json";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const ASSET_NAME: &str = "rerevved-release-macos-arm64.json";
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub const LATEST_ASSET_URL: &str = "https://github.com/ReRevvedRecomp/rerevved/releases/latest/download/rerevved-release-macos-arm64.json";
+#[cfg(not(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+)))]
+pub const ASSET_NAME: &str = "rerevved-release-unsupported.json";
+#[cfg(not(any(
+    all(windows, target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "macos", target_arch = "aarch64"),
+)))]
+pub const LATEST_ASSET_URL: &str = "https://github.com/ReRevvedRecomp/rerevved/releases/latest/download/rerevved-release-unsupported.json";
 pub const RECORD_FILE: &str = "rerevved-update-record.json";
 pub const NOTES_PREFIX: &str = "https://github.com/ReRevvedRecomp/rerevved/";
 const DOWNLOAD_PREFIX: &str = "https://github.com/ReRevvedRecomp/rerevved/releases/download/";
@@ -116,8 +150,14 @@ pub fn parse_release(text: &str) -> Result<Release> {
         .archive
         .ok_or_else(|| Error::new(format!("{what} has no archive.")))?;
     check_segment(&archive.name, "archive name")?;
-    if !archive.name.to_ascii_lowercase().ends_with(".zip") {
-        return Err(Error::new("The release archive is not a zip file."));
+    let archive_name = archive.name.to_ascii_lowercase();
+    let extension = if cfg!(windows) { ".zip" } else { ".tar.gz" };
+    let valid_archive = archive_name.ends_with(&format!("-{PLATFORM}{extension}"));
+    if !valid_archive {
+        let format = if cfg!(windows) { "zip" } else { "tar.gz" };
+        return Err(Error::new(format!(
+            "The release archive is not a {format} file."
+        )));
     }
     archive.sha256 = normalize_hash(&archive.sha256)?;
     let root = raw
@@ -266,11 +306,25 @@ mod tests {
 
     const HASH: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+    fn root() -> String {
+        format!("rerevved-v1.2.3-{PLATFORM}")
+    }
+
+    fn archive() -> String {
+        if cfg!(windows) {
+            format!("{}.zip", root())
+        } else {
+            format!("{}.tar.gz", root())
+        }
+    }
+
     fn asset(files: &str) -> String {
+        let root = root();
+        let archive = archive();
         format!(
-            r#"{{"schema":1,"version":"1.2.3","platform":"windows-x64","files":{files},
-"archive":{{"name":"rerevved-v1.2.3-windows-x64.zip","size":10,"sha256":"{HASH}"}},
-"root":"rerevved-v1.2.3-windows-x64",
+            r#"{{"schema":1,"version":"1.2.3","platform":"{PLATFORM}","files":{files},
+"archive":{{"name":"{archive}","size":10,"sha256":"{HASH}"}},
+"root":"{root}",
 "notes_url":"https://github.com/ReRevvedRecomp/rerevved/releases/tag/v1.2.3"}}"#
         )
     }
@@ -295,7 +349,10 @@ mod tests {
         assert_eq!(release.notes, None);
         assert_eq!(
             release.archive_url(),
-            "https://github.com/ReRevvedRecomp/rerevved/releases/download/v1.2.3/rerevved-v1.2.3-windows-x64.zip"
+            format!(
+                "https://github.com/ReRevvedRecomp/rerevved/releases/download/v1.2.3/{}",
+                archive()
+            )
         );
     }
 
@@ -304,8 +361,16 @@ mod tests {
         let good = asset(&files(&["a"]));
         rejects(&good.replace(r#""schema":1"#, r#""schema":2"#));
         rejects(&good.replace(r#""schema":1,"#, ""));
-        rejects(&good.replace(r#""platform":"windows-x64""#, r#""platform":"linux-x64""#));
-        rejects(&good.replace(r#""platform":"windows-x64","#, ""));
+        let wrong = if PLATFORM == "windows-x64" {
+            "linux-x64"
+        } else {
+            "windows-x64"
+        };
+        rejects(&good.replace(
+            &format!(r#""platform":"{PLATFORM}""#),
+            &format!(r#""platform":"{wrong}""#),
+        ));
+        rejects(&good.replace(&format!(r#""platform":"{PLATFORM}","#), ""));
         rejects("not json");
     }
 
@@ -351,10 +416,14 @@ mod tests {
     #[test]
     fn archive_and_root_names_must_be_plain() {
         let good = asset(&files(&["a"]));
-        rejects(&good.replace("rerevved-v1.2.3-windows-x64.zip", "../x.zip"));
-        rejects(&good.replace("rerevved-v1.2.3-windows-x64.zip", "x.tar.gz"));
-        rejects(&good.replace(r#""root":"rerevved-v1.2.3-windows-x64""#, r#""root":"a/b""#));
-        rejects(&good.replace(r#""root":"rerevved-v1.2.3-windows-x64","#, ""));
+        rejects(&good.replace(&archive(), "../x.zip"));
+        let wrong_extension = if cfg!(windows) { "x.tar.gz" } else { "x.zip" };
+        rejects(&good.replace(&archive(), wrong_extension));
+        rejects(&good.replace(
+            &format!(r#""root":"{}""#, root()),
+            r#""root":"a/b""#,
+        ));
+        rejects(&good.replace(&format!(r#""root":"{}","#, root()), ""));
         rejects(&good.replace(&format!(r#""size":10,"sha256":"{HASH}""#), r#""size":10,"sha256":"zz""#));
     }
 
@@ -402,7 +471,7 @@ mod tests {
     #[test]
     fn installed_manifest_needs_no_archive() {
         let text = format!(
-            r#"{{"schema":1,"version":"0.5.2","platform":"windows-x64","files":{}}}"#,
+            r#"{{"schema":1,"version":"0.5.2","platform":"{PLATFORM}","files":{}}}"#,
             files(&["a"])
         );
         assert_eq!(parse_installed(&text).unwrap().version, Version::new(0, 5, 2));

@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 const STOPPED: GameState = GameState::Stopped;
+const GAME_FILE: &str = if cfg!(windows) { "rerevved.exe" } else { "rerevved" };
+const LAUNCHER_FILE: &str = super::LAUNCHER_EXE;
 
 struct Env {
     dir: tempfile::TempDir,
@@ -39,8 +41,8 @@ impl Env {
 
 fn v1_files() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("rerevved.exe", "exe1"),
-        ("rerevved-launcher.exe", "launcher1"),
+        (GAME_FILE, "exe1"),
+        (LAUNCHER_FILE, "launcher1"),
         ("mods/a.lua", "a1"),
         ("mods/old.lua", "old1"),
         ("data/keep.bin", "keep"),
@@ -49,8 +51,8 @@ fn v1_files() -> Vec<(&'static str, &'static str)> {
 
 fn v2_files() -> Vec<(&'static str, &'static str)> {
     vec![
-        ("rerevved.exe", "exe2"),
-        ("rerevved-launcher.exe", "launcher2"),
+        (GAME_FILE, "exe2"),
+        (LAUNCHER_FILE, "launcher2"),
         ("mods/a.lua", "a1"),
         ("mods/new.lua", "new2"),
         ("data/keep.bin", "keep"),
@@ -58,8 +60,11 @@ fn v2_files() -> Vec<(&'static str, &'static str)> {
 }
 
 fn env_with(v2: Fake) -> Env {
+    env_with_versions(release("1.0.0", &v1_files()), v2)
+}
+
+fn env_with_versions(v1: Fake, v2: Fake) -> Env {
     let dir = tempfile::tempdir().unwrap();
-    let v1 = release("1.0.0", &v1_files());
     install(dir.path(), &v1);
     for (path, body) in [
         ("userdata/launcher.toml", "profile = 'x'"),
@@ -213,7 +218,7 @@ fn apply_replaces_adds_and_retires_files_and_keeps_the_rest() {
     assert_eq!(env.updater().status().installed.as_deref(), Some("2.0.0"));
     assert_eq!(env.updater().status().previous.as_deref(), Some("1.0.0"));
     let saved = env.path(".update/previous/1.0.0");
-    assert_eq!(std::fs::read(saved.join("rerevved.exe")).unwrap(), b"exe1");
+    assert_eq!(std::fs::read(saved.join(GAME_FILE)).unwrap(), b"exe1");
     assert_eq!(std::fs::read(saved.join("mods/old.lua")).unwrap(), b"old1");
     assert_eq!(std::fs::read(saved.join("rerevved-release.json")).unwrap(), env.v1.inner);
     assert!(!saved.join("mods/a.lua").exists());
@@ -225,11 +230,121 @@ fn the_launcher_exe_is_renamed_aside_and_a_restart_is_offered() {
     let outcome = env.updater().apply().unwrap();
     assert!(outcome.restart);
     assert_eq!(outcome.version, "2.0.0");
-    assert_eq!(std::fs::read(env.path("rerevved-launcher.exe")).unwrap(), b"launcher2");
+    assert_eq!(std::fs::read(env.path(LAUNCHER_FILE)).unwrap(), b"launcher2");
     assert_eq!(
-        std::fs::read(env.path(".update/previous/1.0.0/rerevved-launcher.exe")).unwrap(),
+        std::fs::read(env.path(&format!(".update/previous/1.0.0/{LAUNCHER_FILE}"))).unwrap(),
         b"launcher1"
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_unix_archive_restores_executable_bits() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = env();
+    for name in [GAME_FILE, LAUNCHER_FILE] {
+        std::fs::set_permissions(env.path(name), std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let report = env.updater().verify().unwrap();
+    assert!(report.changed.contains(&GAME_FILE.to_string()));
+    assert!(report.changed.contains(&LAUNCHER_FILE.to_string()));
+    env.updater().apply().unwrap();
+    for name in [GAME_FILE, LAUNCHER_FILE] {
+        assert_ne!(
+            std::fs::metadata(env.path(name)).unwrap().permissions().mode() & 0o111,
+            0,
+            "{name} is not executable"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_owner_execute_bit_is_required_and_restored_on_revert() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = env();
+    for name in [GAME_FILE, LAUNCHER_FILE] {
+        std::fs::set_permissions(env.path(name), std::fs::Permissions::from_mode(0o655)).unwrap();
+    }
+    let report = env.updater().verify().unwrap();
+    assert!(report.changed.contains(&GAME_FILE.to_string()));
+    assert!(report.changed.contains(&LAUNCHER_FILE.to_string()));
+    env.updater().apply().unwrap();
+    for name in [GAME_FILE, LAUNCHER_FILE] {
+        assert_ne!(
+            std::fs::metadata(env.path(name)).unwrap().permissions().mode() & 0o100,
+            0,
+            "{name} lost the owner execute bit"
+        );
+    }
+    env.updater().revert().unwrap();
+    for name in [GAME_FILE, LAUNCHER_FILE] {
+        assert_ne!(
+            std::fs::metadata(env.path(name)).unwrap().permissions().mode() & 0o100,
+            0,
+            "{name} was restored without the owner execute bit"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_case_only_update_is_refused_without_touching_files() {
+    let v1 = release(
+        "1.0.0",
+        &[
+            (GAME_FILE, "exe1"),
+            (LAUNCHER_FILE, "launcher1"),
+            ("mods/A.lua", "old"),
+        ],
+    );
+    let v2 = release(
+        "2.0.0",
+        &[
+            (GAME_FILE, "exe2"),
+            (LAUNCHER_FILE, "launcher2"),
+            ("mods/a.lua", "new"),
+        ],
+    );
+    let env = env_with_versions(v1, v2);
+    std::fs::write(env.path("mods/a.lua"), "mine").unwrap();
+    let before = env.files();
+    let err = env.updater().apply().unwrap_err().to_string();
+    assert!(err.contains("case"), "{err}");
+    assert_eq!(env.files(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn unix_case_only_revert_is_refused_without_touching_files() {
+    let v1 = release(
+        "1.0.0",
+        &[
+            (GAME_FILE, "exe1"),
+            (LAUNCHER_FILE, "launcher1"),
+            ("mods/A.lua", "old"),
+        ],
+    );
+    let v2 = release(
+        "2.0.0",
+        &[
+            (GAME_FILE, "exe2"),
+            (LAUNCHER_FILE, "launcher2"),
+            ("mods/A.lua", "new"),
+        ],
+    );
+    let env = env_with_versions(v1, v2);
+    env.updater().apply().unwrap();
+    let altered = String::from_utf8(env.v2.inner.clone())
+        .unwrap()
+        .replace("mods/A.lua", "mods/a.lua");
+    std::fs::write(env.path("rerevved-release.json"), altered).unwrap();
+    let before = env.files();
+    let err = env.updater().revert().unwrap_err().to_string();
+    assert!(err.contains("case"), "{err}");
+    assert_eq!(env.files(), before);
 }
 
 #[test]
@@ -333,9 +448,9 @@ fn a_crash_at_any_step_of_a_revert_leaves_the_old_or_the_new_set() {
 #[test]
 fn a_locked_file_makes_apply_roll_back_cleanly() {
     let env = env();
-    let guard = lock(&env.path("rerevved-launcher.exe"));
+    let guard = lock(&env.path(LAUNCHER_FILE));
     let err = env.updater().apply().unwrap_err();
-    assert!(err.to_string().contains("rerevved-launcher.exe"), "{err}");
+    assert!(err.to_string().contains(LAUNCHER_FILE), "{err}");
     drop(guard);
     assert_eq!(env.files(), old_set(&env));
     leftovers_gone(&env);
@@ -369,7 +484,7 @@ fn revert_keeps_player_edits_to_retired_files_and_refuses_damaged_copies() {
 
     let env = self::env();
     env.updater().apply().unwrap();
-    std::fs::write(env.path(".update/previous/1.0.0/rerevved.exe"), "bad").unwrap();
+    std::fs::write(env.path(&format!(".update/previous/1.0.0/{GAME_FILE}")), "bad").unwrap();
     let err = env.updater().revert().unwrap_err();
     assert!(err.to_string().contains("damaged"));
     assert_eq!(env.files(), new_set(&env));
@@ -379,7 +494,7 @@ fn revert_keeps_player_edits_to_retired_files_and_refuses_damaged_copies() {
 fn an_update_replaces_the_older_revert_point() {
     let env = env();
     env.updater().apply().unwrap();
-    let v3 = release("3.0.0", &[("rerevved.exe", "exe3"), ("rerevved-launcher.exe", "launcher2")]);
+    let v3 = release("3.0.0", &[(GAME_FILE, "exe3"), (LAUNCHER_FILE, "launcher2")]);
     env.http.serve(&v3);
     env.updater().apply().unwrap();
     assert_eq!(env.updater().status().previous.as_deref(), Some("2.0.0"));
@@ -392,10 +507,10 @@ fn verify_lists_missing_and_changed_files() {
     assert_eq!(env.updater().verify().unwrap(), Report { checked: 5, missing: vec![], changed: vec![] });
     std::fs::remove_file(env.path("data/keep.bin")).unwrap();
     std::fs::write(env.path("mods/a.lua"), "a2").unwrap();
-    std::fs::write(env.path("rerevved.exe"), "exe9").unwrap();
+    std::fs::write(env.path(GAME_FILE), "exe9").unwrap();
     let report = env.updater().verify().unwrap();
     assert_eq!(report.missing, vec!["data/keep.bin"]);
-    assert_eq!(report.changed, vec!["mods/a.lua", "rerevved.exe"]);
+    assert_eq!(report.changed, vec!["mods/a.lua", GAME_FILE]);
 }
 
 #[test]
@@ -405,7 +520,7 @@ fn repair_restores_only_the_listed_files() {
     std::fs::remove_file(env.path("data/keep.bin")).unwrap();
     std::fs::write(env.path("mods/player.lua"), "still mine").unwrap();
     #[cfg(windows)]
-    let guard = lock(&env.path("rerevved.exe"));
+    let guard = lock(&env.path(GAME_FILE));
     let outcome = env.updater().repair().unwrap();
     assert_eq!(outcome.message, "Restored 2 file(s).");
     #[cfg(windows)]
@@ -431,7 +546,7 @@ fn repair_with_nothing_wrong_downloads_nothing() {
 fn repair_refuses_a_republished_version_that_differs() {
     let env = env();
     std::fs::write(env.path("mods/a.lua"), "corrupt").unwrap();
-    let altered = release("1.0.0", &[("rerevved.exe", "other")]);
+    let altered = release("1.0.0", &[(GAME_FILE, "other")]);
     env.http.serve(&altered);
     assert!(env.updater().repair().is_err());
     assert_eq!(std::fs::read(env.path("mods/a.lua")).unwrap(), b"corrupt");
@@ -488,14 +603,8 @@ fn bad_archives_are_rejected_and_nothing_is_changed() {
 #[test]
 fn a_symlink_entry_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let archive = dir.path().join("a.zip");
-    {
-        let file = std::fs::File::create(&archive).unwrap();
-        let mut writer = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default();
-        writer.add_symlink("r/link", "/etc/passwd", options).unwrap();
-        writer.finish().unwrap();
-    }
+    let archive = dir.path().join(if cfg!(windows) { "a.zip" } else { "a.tar.gz" });
+    std::fs::write(&archive, testkit::symlink_archive()).unwrap();
     let release = manifest::parse_release(&release("2.0.0", &[("a", "b")]).asset).unwrap();
     let release = Release { root: "r".into(), ..release };
     let staged = dir.path().join("staged");
@@ -577,9 +686,15 @@ fn a_crash_while_cleaning_up_after_a_rollback_still_leaves_the_old_set() {
         let probe = env();
         let mut fuse = Fuse::fail_at(failed_at);
         let outcome = probe.updater().apply_with(&mut fuse);
-        if outcome.is_ok() || probe.files() == new_set(&probe) {
+        let error = outcome.err();
+        if error.is_none() || probe.files() == new_set(&probe) {
             break;
         }
+        assert!(
+            fuse.steps() > failed_at,
+            "failure at step {failed_at} did not reach the requested fuse step: {:?}",
+            error
+        );
         assert_eq!(probe.files(), old_set(&probe), "failure at step {failed_at}");
         failures += 1;
         for crash_at in (failed_at + 1)..fuse.steps() {
@@ -638,7 +753,7 @@ fn a_file_the_release_adds_over_a_player_file_refuses_the_update() {
     std::fs::write(env.path("mods/new.lua"), "mine").unwrap();
     let err = env.updater().apply().unwrap_err().to_string();
     assert!(err.contains("mods/new.lua") && err.contains("Move it out"), "{err}");
-    assert_eq!(std::fs::read(env.path("rerevved.exe")).unwrap(), b"exe1");
+    assert_eq!(std::fs::read(env.path(GAME_FILE)).unwrap(), b"exe1");
     assert_eq!(std::fs::read(env.path("mods/new.lua")).unwrap(), b"mine");
     assert!(!env.path(".update/previous/1.0.0").exists());
     leftovers_gone(&env);
@@ -661,19 +776,19 @@ fn unchanged_files_are_checked_and_reinstalled_when_edited_or_missing() {
 #[test]
 fn a_revert_restores_what_the_player_had_not_the_release_copy() {
     let env = env();
-    std::fs::write(env.path("rerevved.exe"), "exe1-edited").unwrap();
+    std::fs::write(env.path(GAME_FILE), "exe1-edited").unwrap();
     env.updater().apply().unwrap();
     assert_eq!(
-        std::fs::read(env.path(".update/previous/1.0.0/rerevved.exe")).unwrap(),
+        std::fs::read(env.path(&format!(".update/previous/1.0.0/{GAME_FILE}"))).unwrap(),
         b"exe1-edited"
     );
     env.updater().revert().unwrap();
-    assert_eq!(std::fs::read(env.path("rerevved.exe")).unwrap(), b"exe1-edited");
+    assert_eq!(std::fs::read(env.path(GAME_FILE)).unwrap(), b"exe1-edited");
 
     let env = self::env();
-    std::fs::write(env.path("rerevved.exe"), "exe1-edited").unwrap();
+    std::fs::write(env.path(GAME_FILE), "exe1-edited").unwrap();
     env.updater().apply().unwrap();
-    std::fs::write(env.path(".update/previous/1.0.0/rerevved.exe"), "tampered").unwrap();
+    std::fs::write(env.path(&format!(".update/previous/1.0.0/{GAME_FILE}")), "tampered").unwrap();
     assert!(env.updater().revert().is_err());
     assert_eq!(env.files(), new_set(&env));
 }
@@ -687,7 +802,7 @@ fn a_missing_backup_refuses_the_revert_and_keeps_the_revert_point() {
     assert!(err.contains("mods/old.lua"), "{err}");
     assert_eq!(env.files(), new_set(&env));
     assert_eq!(env.updater().status().previous.as_deref(), Some("1.0.0"));
-    assert!(env.path(".update/previous/1.0.0/rerevved.exe").exists());
+    assert!(env.path(&format!(".update/previous/1.0.0/{GAME_FILE}")).exists());
 }
 
 #[cfg(windows)]
@@ -766,7 +881,14 @@ fn a_part_path_that_is_a_junction_is_replaced_not_followed() {
     let env = env();
     let out = outside();
     std::fs::create_dir_all(env.path(".update")).unwrap();
-    junction(&env.path(".update/rerevved-v2.0.0-windows-x64.zip.part"), out.path());
+    junction(
+        &env.path(&format!(
+            ".update/rerevved-v2.0.0-{}{}",
+            manifest::PLATFORM,
+            if cfg!(windows) { ".zip.part" } else { ".tar.gz.part" }
+        )),
+        out.path(),
+    );
     env.updater().apply().unwrap();
     assert_eq!(env.files(), new_set(&env));
     untouched(&out);
@@ -775,21 +897,21 @@ fn a_part_path_that_is_a_junction_is_replaced_not_followed() {
 #[test]
 fn a_missing_backup_stops_the_rollback_and_blocks_launch() {
     let env = env();
-    let backup = env.path(".update/previous/1.0.0/rerevved.exe");
+    let backup = env.path(&format!(".update/previous/1.0.0/{GAME_FILE}"));
     // The backup of the first replaced file disappears after its move. A
     // later move then fails and forces the rollback.
     let mut fuse = Fuse::fail_at(8).at_step(6, move || {
         std::fs::remove_file(&backup).unwrap();
     });
     let err = env.updater().apply_with(&mut fuse).unwrap_err().to_string();
-    assert!(err.contains("rerevved.exe"), "{err}");
+    assert!(err.contains(GAME_FILE), "{err}");
     let journal = std::fs::read_to_string(env.path(".update/journal.json")).unwrap();
     assert!(journal.contains("\"failed\""), "{journal}");
     assert!(!journal.contains("rolled_back"));
     assert!(env.path(".update/staged").exists());
     // The new file stays in place rather than being moved to staging with no
     // backup to put back.
-    assert_eq!(std::fs::read(env.path("rerevved.exe")).unwrap(), b"exe2");
+    assert_eq!(std::fs::read(env.path(GAME_FILE)).unwrap(), b"exe2");
     assert!(launch_blocked_in(&env.folder).is_some());
     let note = startup(&env.folder, STOPPED).unwrap();
     assert!(note.contains("could not be undone"), "{note}");
@@ -815,9 +937,10 @@ fn a_journal_that_points_outside_the_update_folder_is_not_trusted() {
     assert!(env.updater().apply_with(&mut fuse).is_err());
     let path = env.path(".update/journal.json");
     let journal = std::fs::read_to_string(&path).unwrap();
+    let game_quote = format!("\"{GAME_FILE}\"");
     for (from, to) in [
         ("\"source_dir\": \".update/staged\"", "\"source_dir\": \"userdata\""),
-        ("\"rerevved.exe\"", "\"../outside.exe\""),
+        (game_quote.as_str(), "\"../outside.exe\""),
         ("\"mods/new.lua\"", "\"userdata/saves/slot1.sav\""),
     ] {
         assert!(journal.contains(from), "{from}");
@@ -834,15 +957,15 @@ fn a_journal_that_points_outside_the_update_folder_is_not_trusted() {
 fn the_running_launcher_is_never_retired_when_a_release_drops_it() {
     let env = env_with(release(
         "2.0.0",
-        &[("rerevved.exe", "exe2"), ("mods/a.lua", "a1"), ("data/keep.bin", "keep")],
+        &[(GAME_FILE, "exe2"), ("mods/a.lua", "a1"), ("data/keep.bin", "keep")],
     ));
     let outcome = env.updater().apply().unwrap();
     assert!(!outcome.restart);
-    assert_eq!(std::fs::read(env.path("rerevved-launcher.exe")).unwrap(), b"launcher1");
-    assert!(!env.path(".update/previous/1.0.0/rerevved-launcher.exe").exists());
+    assert_eq!(std::fs::read(env.path(LAUNCHER_FILE)).unwrap(), b"launcher1");
+    assert!(!env.path(&format!(".update/previous/1.0.0/{LAUNCHER_FILE}")).exists());
     assert!(!env.path("mods/old.lua").exists());
     env.updater().revert().unwrap();
-    assert_eq!(std::fs::read(env.path("rerevved-launcher.exe")).unwrap(), b"launcher1");
+    assert_eq!(std::fs::read(env.path(LAUNCHER_FILE)).unwrap(), b"launcher1");
     assert_eq!(env.files(), old_set(&env));
 }
 
@@ -882,19 +1005,19 @@ fn assert_failed_and_blocked(env: &Env) {
 #[test]
 fn an_update_backup_changed_before_the_rollback_blocks_it() {
     let env = env();
-    let backup = env.path(".update/previous/1.0.0/rerevved.exe");
+    let backup = env.path(&format!(".update/previous/1.0.0/{GAME_FILE}"));
     // The backup is rewritten after its move. A later move then fails.
     let mut fuse = Fuse::fail_at(8).at_step(6, move || std::fs::write(&backup, "tampered").unwrap());
     assert!(env.updater().apply_with(&mut fuse).is_err());
     assert_failed_and_blocked(&env);
-    assert_eq!(std::fs::read(env.path("rerevved.exe")).unwrap(), b"exe2");
+    assert_eq!(std::fs::read(env.path(GAME_FILE)).unwrap(), b"exe2");
 }
 
 #[test]
 fn a_backup_changed_while_its_replacement_is_still_staged_blocks_the_rollback() {
     let env = env();
-    let backup = env.path(".update/previous/1.0.0/rerevved.exe");
-    // Step 3 is the install of rerevved.exe, right after its backup move.
+    let backup = env.path(&format!(".update/previous/1.0.0/{GAME_FILE}"));
+    // Step 3 is the install of the game executable, right after its backup move.
     let mut fuse = Fuse::fail_at(3).at_step(3, move || std::fs::write(&backup, "tampered").unwrap());
     assert!(env.updater().apply_with(&mut fuse).is_err());
     assert_failed_and_blocked(&env);
@@ -931,15 +1054,15 @@ fn a_release_that_lists_the_launcher_again_updates_normally() {
     let env = env();
     let without: Vec<_> = v1_files()
         .into_iter()
-        .filter(|(p, _)| *p != "rerevved-launcher.exe")
+        .filter(|(p, _)| *p != LAUNCHER_FILE)
         .collect();
     install(env.dir.path(), &release("1.0.0", &without));
-    assert_eq!(std::fs::read(env.path("rerevved-launcher.exe")).unwrap(), b"launcher1");
+    assert_eq!(std::fs::read(env.path(LAUNCHER_FILE)).unwrap(), b"launcher1");
     let outcome = env.updater().apply().unwrap();
     assert!(outcome.restart);
-    assert_eq!(std::fs::read(env.path("rerevved-launcher.exe")).unwrap(), b"launcher2");
+    assert_eq!(std::fs::read(env.path(LAUNCHER_FILE)).unwrap(), b"launcher2");
     assert_eq!(
-        std::fs::read(env.path(".update/previous/1.0.0/rerevved-launcher.exe")).unwrap(),
+        std::fs::read(env.path(&format!(".update/previous/1.0.0/{LAUNCHER_FILE}"))).unwrap(),
         b"launcher1"
     );
 }

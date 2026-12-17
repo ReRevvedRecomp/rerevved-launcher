@@ -5,7 +5,7 @@ remains under its own license.
 
 | Material | Source | License |
 |---|---|---|
-| Rust crates | `src-tauri/Cargo.lock`, Windows build | [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) |
+| Rust crates | `src-tauri/Cargo.lock`, Windows, Linux and macOS | [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) |
 | [Svelte](https://github.com/sveltejs/svelte) runtime | `svelte` `5.59.2` | [MIT](svelte-LICENSE.md) |
 | [clsx](https://github.com/lukeed/clsx), used by Svelte | `clsx` `2.1.1` | [MIT](clsx-LICENSE.txt) |
 | [esm-env](https://github.com/benmccann/esm-env), used by Svelte | `esm-env` `1.2.2` | [MIT](esm-env-LICENSE.txt) |

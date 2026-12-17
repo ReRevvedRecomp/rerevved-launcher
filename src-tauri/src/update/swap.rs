@@ -237,9 +237,83 @@ fn move_through(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
     }
 }
 
-#[cfg(not(windows))]
-fn move_through(from: &Path, to: &Path, _replace: bool) -> std::io::Result<()> {
-    fs::rename(from, to)
+#[cfg(unix)]
+fn move_through(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
+    if replace {
+        return fs::rename(from, to);
+    }
+    atomic_rename_no_replace(from, to)
+}
+
+#[cfg(target_os = "linux")]
+fn atomic_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(from.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "source path contains NUL")
+    })?;
+    let to = CString::new(to.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "target path contains NUL")
+    })?;
+    // SAFETY: both C strings are NUL-terminated and live for the call; the
+    // flags make the rename fail if another process already created `to`.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn atomic_rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let from = CString::new(from.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "source path contains NUL")
+    })?;
+    let to = CString::new(to.as_os_str().as_bytes()).map_err(|_| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "target path contains NUL")
+    })?;
+    // SAFETY: both C strings are NUL-terminated and live for the call; the
+    // exclusive flag makes the rename fail if another process already created
+    // `to`.
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn atomic_rename_no_replace(_from: &Path, _to: &Path) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "atomic no-replace rename is not supported on this platform",
+    ))
+}
+
+#[cfg(not(any(windows, unix)))]
+fn move_through(from: &Path, to: &Path, replace: bool) -> std::io::Result<()> {
+    if replace {
+        fs::rename(from, to)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "atomic no-replace rename is not supported on this platform",
+        ))
+    }
 }
 
 fn make_parent(to: &Path) -> Result<()> {
@@ -703,4 +777,22 @@ pub fn recover(layout: &Layout) -> Result<Recovery> {
     };
     purge_trash(layout)?;
     Ok(outcome)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::move_through;
+
+    #[test]
+    fn a_non_replacing_move_keeps_an_existing_target() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let target = dir.path().join("target");
+        std::fs::write(&source, "new").unwrap();
+        std::fs::write(&target, "old").unwrap();
+
+        assert!(move_through(&source, &target, false).is_err());
+        assert_eq!(std::fs::read(&source).unwrap(), b"new");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+    }
 }
