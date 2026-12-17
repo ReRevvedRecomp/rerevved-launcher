@@ -6,11 +6,15 @@ from the repository root.
 
 ## Prerequisites
 
-- Windows x64.
-- Node.js 22 with npm, the version CI uses.
-- The Rust toolchain with the MSVC target. CI pins the version in
-  `RUST_VERSION` in the [CI workflow](../.github/workflows/ci.yml).
-- The Microsoft Edge WebView2 Runtime, which Windows 11 includes.
+Install Node.js 22 with npm and Rust for the host system. The
+[CI workflow](../.github/workflows/ci.yml) pins `RUST_VERSION` and lists
+the native Rust targets.
+
+- Windows x64 needs the MSVC toolchain and Microsoft Edge WebView2 Runtime.
+- On Ubuntu 24.04 x64 install `build-essential`, `pkg-config`,
+  `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`
+  and `libdbus-1-dev`.
+- On Apple Silicon macOS install the Xcode command line tools.
 
 `npm ci` and the first Cargo build download the dependencies pinned in
 `package-lock.json` and `src-tauri/Cargo.lock`.
@@ -27,8 +31,8 @@ npx tauri build --no-bundle
 
 `npm run check` runs `svelte-check` over the front end. `npm run build` writes
 `dist/`, which the Tauri context needs before `cargo test` can compile. The
-executable is `src-tauri/target/release/rerevved-launcher.exe`. Build output
-stays in `dist/`, `node_modules/` and `src-tauri/target/`.
+executable in `src-tauri/target/release/` is `rerevved-launcher.exe` on Windows
+and `rerevved-launcher` on Linux and macOS. Build output stays in `dist/`, `node_modules/` and `src-tauri/target/`.
 
 `npx tauri dev` starts the application with hot reload. In that mode the game
 folder is the debug build folder, so most pages report a missing game.
@@ -44,7 +48,8 @@ be checked without a game folder. Pick a scenario with `?s=<name>`:
 | `update` (default) | A newer release on Updates |
 | `current` | The installed release is the newest |
 | `manifest` | No `rerevved-release.json`, so updates are off |
-| `nogame` | No `rerevved.exe` beside the launcher |
+| `nogame` | Game executable missing |
+| `unix` | Linux and macOS controls without the Windows tools |
 | `legacy` | Game installed without the native shader pack |
 | `running` | The game is running |
 | `busy` | An update in progress |
@@ -61,17 +66,19 @@ proof that its command works.
 
 The [CI workflow](../.github/workflows/ci.yml) runs on pull requests and pushes
 to `main`. It runs the commands in [Build and check](#build-and-check) on
-Windows and uploads the executable as an artifact. It does not start the
-launcher or a game.
+Windows x64, Ubuntu x64 and macOS arm64 and uploads each executable as an
+artifact. It checks the Rust host architecture and signs the macOS binary
+with an ad hoc signature. It does not start the launcher or a game.
 
 ## Releases
 
 Pushing a tag `v<version>` runs the
 [release workflow](../.github/workflows/release.yml). It refuses the tag unless
 `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` all
-declare that version. It then builds, tests and publishes a GitHub release with
-`rerevved-launcher.exe`, its `.sha256` file and `rerevved-launcher-licenses.txt`,
-which joins every notice in `licenses/` into one file.
+declare that version. It calls the same CI workflow and waits for all three
+builds before publishing the [platform binaries](../README.md#install) and
+`rerevved-launcher-licenses.txt`, which joins the notices for all platforms.
+Each file has a matching `.sha256` file.
 
 ### License notices
 
@@ -81,6 +88,7 @@ Rust notices with [cargo-about](https://github.com/EmbarkStudios/cargo-about):
 
 ```powershell
 cargo install cargo-about --locked
+cargo fetch --locked --manifest-path src-tauri/Cargo.toml
 cargo about generate --offline -c licenses/about.toml --manifest-path src-tauri/Cargo.toml licenses/about.hbs -o licenses/THIRD-PARTY-NOTICES.txt
 ```
 

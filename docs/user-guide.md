@@ -1,15 +1,15 @@
 # User guide
 
-Put `rerevved-launcher.exe` in the same folder as `rerevved.exe` and run it.
+[Install the launcher](../README.md#install) beside the game and start it.
 The launcher reads `rerevved-release.json` in that folder to show the game
 version. Without it the version shows as unknown and updates are off.
 
 The launcher has two tabs. **Play** starts the game, and **Settings** holds the
-**Game**, **Online**, **Updates** and **Logs** sections.
+**Game**, **Updates** and **Logs** sections. Windows also has **Online**.
 
 ## Play
 
-- **Play** and **Host** start `rerevved.exe`, and the launcher closes.
+- **Play** and **Host** start the game and close the launcher.
   **Host** passes `--online_host=true --live_sessions=true`, as the game's
   Host Game button does.
 - **Join** takes a pasted code. A Discord code (`rr1.`) is passed as
@@ -26,8 +26,8 @@ The launcher has two tabs. **Play** starts the game, and **Settings** holds the
 - The launcher forgets **Launch Options** when it closes. The game keeps
   these arguments if it relaunches for Discord Join or Host Game. The
   profile's `rerevved.toml` stays unchanged. Xenos is the default renderer.
-- With the native shader pack installed, **Native Rendering (Experimental)**
-  uses Direct3D 12 through Plume. You may see missing graphics or stutters.
+- On Windows, **Native Rendering (Experimental)** uses Direct3D 12 through
+  Plume and needs the native shader pack. Graphics may be missing or stutter.
   For a performance report, enable **Detailed Native Logging** and reproduce
   the issue. This uses Info when Log Level is Default. Debug and Trace also
   work. After closing the game, select **Settings > Logs > Export** and
@@ -37,7 +37,7 @@ The launcher has two tabs. **Play** starts the game, and **Settings** holds the
 
 This section edits the active profile's `rerevved.toml`
 (`userdata/rerevved.toml`, or `userdata/profiles/<id>/rerevved.toml`). It is
-disabled while a `rerevved.exe` from this folder runs. Comments, key order and
+disabled while the game runs from this folder. Comments, key order and
 unknown keys in the file are kept. A missing file is created when you select
 **Save Changes**. Changes apply the next time the game starts.
 
@@ -66,8 +66,10 @@ offer, is shown as text and left alone. Change it in F1 or the file.
 
 ## Settings > Online
 
-This section works only while the game and this folder's `rexglue.exe` are
-closed, and runs one check or script at a time.
+The Windows game package includes the network check and hosting scripts.
+Close the game and this folder's `rexglue.exe` before using them. Only one
+check or script can run at a time. **Host** and **Join** on the Play tab
+work independently of these tools.
 
 - **Check Network** runs `rexglue.exe online-probe --json --port <port>` from
   the game folder, with no window, and stops it after 30 seconds. It shows the
@@ -93,9 +95,9 @@ When the launcher starts, this section checks GitHub Releases and shows the
 installed and newest stable version. **What's New** shows that version's notes,
 with a link to the full release notes on GitHub. It needs
 `rerevved-release.json` in the game folder. To get that file, install a release
-zip by hand once.
+archive for your platform by hand once.
 
-- **Update** is refused while `rerevved.exe` runs. It downloads the archive,
+- **Update** is refused while the game runs. It downloads the archive,
   checks its size and SHA-256, unpacks it into `.update/staged/`, checks every
   file against the manifest, then swaps files in through a journal. A failed or
   interrupted swap is undone the next time the launcher starts.
@@ -107,8 +109,8 @@ zip by hand once.
 - **Check Files** compares every release file with the installed manifest.
   **Repair** restores only the missing or changed ones from that version's
   archive.
-- The launcher's own exe is renamed aside, so after an update the section
-  offers **Restart Launcher**.
+- If the update replaces the launcher, select **Restart Launcher** to use the
+  new version.
 
 ## Settings > Logs
 
@@ -120,8 +122,8 @@ zip by hand once.
   rotated `rerevved_NNN.K.log` pieces, newest launch first) from the active
   profile's `logs` folder into
   `log-export/rerevved-logs-<YYYYMMDD-HHMMSS>.zip` in the game folder and
-  selects it in Explorer. Settings, saves and screenshots are never included.
-- Logs normally hide your Windows user name. **User Name May Appear** shows
+  opens the export folder. The archive excludes settings, saves and screenshots.
+- Logs normally hide your user name. **User Name May Appear** shows
   when the profile's `log_redact_user_folder` is set to anything but a plain
   `true`, when its `rerevved.toml` cannot be read, or when the
   `REX_LOG_REDACT_USER_FOLDER` environment variable is set to anything but
